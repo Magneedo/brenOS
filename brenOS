@@ -53,8 +53,12 @@ say 'Cloning brenOS, dotfiles, brendwl and brendwlb into ~/Projects'
 pacman -Syu --needed --noconfirm git
 for repo in brenOS dotfiles brendwl brendwlb; do
     if [ -d "$home/Projects/$repo" ]; then
-        as_user git -C "$home/Projects/$repo" pull -q --ff-only ||
+        changes=$(as_user git -C "$home/Projects/$repo" status --porcelain)
+        if [ -n "$changes" ]; then
             echo "Keeping ~/Projects/$repo as it is; it has local changes."
+        else
+            as_user git -C "$home/Projects/$repo" pull -q --ff-only
+        fi
     else
         as_user git clone -q "$github/$repo.git" "$home/Projects/$repo"
     fi
@@ -76,17 +80,15 @@ pacman -D --asexplicit $packages >/dev/null
 # Build from a copy, so ~/Projects stays clean. For another user, every
 # "bren" in the copied sources becomes their name.
 stage=$(as_user mktemp -d)
-# Until the final policy is restored on exit, the user may run anything as
-# root without a password, so that AUR builds can install their dependencies.
-# The final policy is kept where the user's build commands can't change it.
-policy=$(mktemp)
-sed "s/\<bren\>/$name/g" "$home/Projects/dotfiles/etc/doas.conf" > "$policy"
-doas -C "$policy"
-trap 'install -m600 "$policy" /etc/doas.conf; rm -rf "$stage" "$policy"' EXIT
+policy=$(mktemp -d /run/brenOS.XXXXXX)
+trap 'rm -rf "$stage" "$policy"' EXIT
 trap 'exit 1' INT TERM HUP
-printf 'permit nopass %s\n' "$name" > /etc/doas.conf
-chmod 600 /etc/doas.conf
+sed "s/\<bren\>/$name/g" "$home/Projects/dotfiles/etc/doas.conf" > "$policy/final"
+doas -C "$policy/final"
+install -m600 "$policy/final" /etc/doas.conf
 for repo in dotfiles brendwl brendwlb; do as_user cp -r "$home/Projects/$repo" "$stage/"; done
+# The validated policy is already installed. Keep it out of the bulk copy.
+as_user rm "$stage/dotfiles/etc/doas.conf"
 as_user cp -r "$brenos/files" "$stage/"
 [ "$name" = bren ] || grep -rlIwZ --exclude-dir=.git bren "$stage" | as_user xargs -0r sed -i "s/\<bren\>/$name/g"
 
@@ -96,7 +98,18 @@ if ! command -v yay >/dev/null; then
     (cd "$stage/yay" && as_user makepkg --noconfirm)
     pacman -U --noconfirm "$stage"/yay/yay-[0-9]*.pkg.tar.zst
 fi
-as_user yay -S --needed --noconfirm --sudo doas --answerdiff None --answerclean None $(lines packages-aur.txt)
+# Only yay and its children see the temporary rule. Even a crash leaves the
+# installed doas.conf intact. Installing packages still requires trusting them.
+printf 'permit nopass %s as root cmd /usr/bin/pacman\n' "$name" > "$policy/aur"
+chmod 600 "$policy/aur"
+doas -C "$policy/aur"
+unshare -m sh -ec '
+    mount --bind "$1" /etc/doas.conf
+    shift
+    exec "$@"
+' sh "$policy/aur" runuser -u "$name" -- env HOME="$home" USER="$name" LOGNAME="$name" \
+    yay -S --needed --noconfirm --sudo doas --pacman /usr/bin/pacman \
+    --answerdiff None --answerclean None $(lines packages-aur.txt)
 
 say 'Building dwl and dwlb'
 as_user make -C "$stage/brendwl"
@@ -111,8 +124,11 @@ deploy() { # home/ goes to the user's home, etc/ and usr/ to /
     for dir in etc usr; do [ ! -d "$1/$dir" ] || cp -rT --preserve=mode "$1/$dir" "/$dir"; done
 }
 deploy "$stage/dotfiles"
-for p in $profiles; do deploy "$stage/files/$p"; done
-install -m600 "$policy" /etc/doas.conf
+for p in $profiles; do
+    [ ! -e "$stage/files/$p/etc/doas.conf" ] && [ ! -L "$stage/files/$p/etc/doas.conf" ] ||
+        die "unexpected doas policy in the $p profile"
+    deploy "$stage/files/$p"
+done
 chmod 700 "$home"
 [ ! -f /etc/cron/crontabs/root ] || chmod 600 /etc/cron/crontabs/root
 
