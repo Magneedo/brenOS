@@ -4,5 +4,6 @@ chrony
 dbus
 dhcpcd
 nftables
+seatd
 tailscale
 udevd

@@ -6,7 +6,7 @@ set -eu
 github=https://github.com/Magneedo
 die() { printf 'brenOS: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
-lines() { cat "$@" | grep -v '^#' | grep . || true; }
+lines() { awk 'NF && $1 !~ /^#/ {print}' "$@"; }
 
 [ "$(id -u)" = 0 ] || die 'run as root: sh brenOS'
 grep -Eqx 'ID="?artix"?' /etc/os-release || die 'this is for Artix Linux'
@@ -65,7 +65,25 @@ for repo in brenOS dotfiles brendwl brendwlb; do
 done
 brenos=$home/Projects/brenOS
 cd "$brenos/manifests"
-packages=$(for p in $profiles; do lines "packages-$p.txt"; done)
+# Reject missing manifests and malformed package or service names before use.
+for file in groups.txt capabilities.tsv directories.tsv; do
+    [ -s "$file" ] && [ -r "$file" ] || die "missing manifest: $file"
+done
+names() {
+    awk 'NF && $1 !~ /^#/ {
+        if (NF != 1 || $1 !~ /^[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*$/) exit 1
+        print $1
+        n++
+    } END {if (!n) exit 1}' "$1" || die "invalid manifest: $1"
+}
+runtime=$(names packages-runtime.txt)
+aur=$(names packages-aur.txt)
+packages=''
+services=''
+for p in $profiles; do
+    packages="$packages $(names "packages-$p.txt")"
+    services="$services $(names "services-$p.txt")"
+done
 
 say 'Installing packages'
 pacman -S --needed --noconfirm artix-archlinux-support
@@ -74,7 +92,7 @@ cp "$brenos/templates/pacman.conf" /etc/pacman.conf
 # --ask 4 lets a package replace one it conflicts with, as seatd-runit
 # replaces the elogind-runit of a standard Artix install.
 pacman -Syu --needed --noconfirm --ask 4 $packages
-pacman -S --needed --noconfirm --asdeps $(lines packages-runtime.txt) go
+pacman -S --needed --noconfirm --asdeps $runtime go
 pacman -D --asexplicit $packages >/dev/null
 
 # Build from a copy, so ~/Projects stays clean. For another user, every
@@ -109,7 +127,7 @@ unshare -m sh -ec '
     exec "$@"
 ' sh "$policy/aur" runuser -u "$name" -- env HOME="$home" USER="$name" LOGNAME="$name" \
     yay -S --needed --noconfirm --sudo doas --pacman /usr/bin/pacman \
-    --answerdiff None --answerclean None $(lines packages-aur.txt)
+    --answerdiff None --answerclean None $aur
 
 say 'Building dwl and dwlb'
 as_user make -C "$stage/brendwl"
@@ -152,7 +170,10 @@ case $profiles in *framework*) /usr/lib/booster/regenerate_images ;; esac
 
 say 'Enabling services'
 mkdir -p /var/log/bluetoothd /var/log/cron
-for service in $(for p in $profiles; do lines "services-$p.txt"; done); do
+for service in $services; do
+    [ -x "/etc/runit/sv/$service/run" ] || die "no runnable service: $service"
+done
+for service in $services; do
     ln -sfn "/etc/runit/sv/$service" "/etc/runit/runsvdir/default/$service"
 done
 
