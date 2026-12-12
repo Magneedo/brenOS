@@ -92,7 +92,7 @@ cp "$brenos/templates/pacman.conf" /etc/pacman.conf
 # --ask 4 lets a package replace one it conflicts with, as seatd-runit
 # replaces the elogind-runit of a standard Artix install.
 pacman -Syu --needed --noconfirm --ask 4 $packages
-pacman -S --needed --noconfirm --asdeps $runtime go
+pacman -S --needed --noconfirm --asdeps $runtime
 pacman -D --asexplicit $packages >/dev/null
 
 # Build from a copy, so ~/Projects stays clean. For another user, every
@@ -112,9 +112,16 @@ as_user cp -r "$brenos/files" "$stage/"
 
 say 'Installing AUR packages'
 if ! command -v yay >/dev/null; then
+    # Go only builds yay. Remove it afterwards unless it was already here.
+    added_go=
+    if ! pacman -Q go >/dev/null 2>&1; then
+        pacman -S --needed --noconfirm --asdeps go
+        added_go=1
+    fi
     as_user git clone -q https://aur.archlinux.org/yay.git "$stage/yay"
     (cd "$stage/yay" && as_user makepkg --noconfirm)
     pacman -U --noconfirm "$stage"/yay/yay-[0-9]*.pkg.tar.zst
+    [ -z "$added_go" ] || pacman -R --noconfirm go
 fi
 # Only yay and its children see the temporary rule. Even a crash leaves the
 # installed doas.conf intact. Installing packages still requires trusting them.
@@ -127,7 +134,7 @@ unshare -m sh -ec '
     exec "$@"
 ' sh "$policy/aur" runuser -u "$name" -- env HOME="$home" USER="$name" LOGNAME="$name" \
     yay -S --needed --noconfirm --sudo doas --pacman /usr/bin/pacman \
-    --answerdiff None --answerclean None $aur
+    --answerdiff None --answerclean None --removemake $aur
 
 say 'Building dwl and dwlb'
 as_user make -C "$stage/brendwl"

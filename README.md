@@ -38,7 +38,10 @@ usable without the Framework extras on other x86_64 machines.
 - Copies dotfiles' `home/` into the user's home and its `etc/` and `usr/` into
   `/`, then does the same with `files/portable` (and `files/framework`).
 - Sets the groups, subordinate IDs, capabilities, dash as `sh`, the time zone
-  (America/New_York) and the locale, and enables the runit services.
+  (America/New_York) and the locale, and enables the runit services. Existing
+  login consoles stay enabled so a rerun can't disconnect a session.
+- Removes Go if it installed it to build yay, and asks yay to remove the
+  build dependencies it brought in.
 
 For a username other than `bren`, it builds and copies from a copy of the
 sources in which every `bren` becomes that name; the clones in `~/Projects`

@@ -1,2 +1,4 @@
 #!/bin/sh
+# doas has no rule for root, which runs the command directly.
+[ "$(id -u)" = 0 ] && exec /usr/bin/poweroff "$@"
 exec doas /usr/bin/poweroff
