@@ -15,6 +15,7 @@ brightnessctl
 btop
 btrfs-progs
 busybox
+ccache
 chafa
 chrony-runit
 dash
@@ -53,6 +54,7 @@ m4
 make
 mako
 mesa-utils
+mold
 mpv
 nftables-runit
 noto-fonts

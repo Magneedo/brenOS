@@ -6,4 +6,6 @@ lib32-vulkan-intel
 linux-firmware-intel
 linux-firmware-realtek
 memtest86+-efi
+thermald
+thermald-runit
 vulkan-intel

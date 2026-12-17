@@ -1,3 +1,4 @@
 bluetoothd
 cron
+thermald
 wpa_supplicant
