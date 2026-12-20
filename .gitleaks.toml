@@ -1,0 +1,10 @@
+# validpgpkeys in package .SRCINFO files are public key fingerprints.
+[extend]
+useDefault = true
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)\.SRCINFO$''']
+regexTarget = "line"
+regexes = ['''^\s*validpgpkeys\s*=\s*[0-9A-Fa-f]{40}\s*$''']
