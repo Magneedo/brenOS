@@ -36,8 +36,8 @@ gcc
 git
 git-lfs
 github-cli
+gitleaks
 grim
-inotify-tools
 iptables
 jq
 less

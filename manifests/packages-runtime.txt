@@ -18,9 +18,11 @@ fontconfig
 gawk
 grep
 iproute2
+iw
 jdk-openjdk
 libcap
 libinput
+libpulse
 libxkbcommon
 mesa
 pixman
@@ -31,6 +33,7 @@ rtkit
 runit-rc
 sed
 shadow
+sqlite
 tesseract
 udev
 wayland

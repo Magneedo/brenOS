@@ -136,12 +136,21 @@ unshare -m sh -ec '
     yay -S --needed --noconfirm --sudo doas --pacman /usr/bin/pacman \
     --answerdiff None --answerclean None --removemake $aur
 
-say 'Building dwl and dwlb'
+say 'Building dwl, dwlb, statusd and mcp-lazy'
 as_user make -C "$stage/brendwl"
 as_user make -C "$stage/brendwlb"
 make -C "$stage/brendwl" install
 make -C "$stage/brendwlb" install
 install -Dm644 "$stage/brendwl/dwl.desktop" /usr/local/share/wayland-sessions/dwl.desktop
+# Like Go, Rust only builds these.
+added_rust=
+if ! command -v cargo >/dev/null; then
+    pacman -S --needed --noconfirm --asdeps rust
+    added_rust=1
+fi
+as_user env CARGO_HOME="$stage/cargo" cargo install -q --locked --no-track --force \
+    --path "$stage/dotfiles" --root "$home/.local"
+[ -z "$added_rust" ] || pacman -Rs --noconfirm rust
 
 say 'Copying configuration'
 deploy() { # home/ goes to the user's home, etc/ and usr/ to /
@@ -154,6 +163,9 @@ for p in $profiles; do
         die "unexpected doas policy in the $p profile"
     deploy "$stage/files/$p"
 done
+# It lists what the fonts and their configuration can draw.
+as_user python3 "$stage/dotfiles/scripts/characters.py" ||
+    echo 'No emoji list yet: run ~/Projects/dotfiles/scripts/characters.py later.'
 chmod 700 "$home"
 [ ! -f /etc/cron/crontabs/root ] || chmod 600 /etc/cron/crontabs/root
 
