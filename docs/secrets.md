@@ -75,7 +75,7 @@ reachable yet. To reach the machine from the phone, join your tailnet with
 Tailscale's SSH server (sshd stays off and the firewall stays closed):
 
 ```sh
-doas tailscale up --ssh --operator="$USER" --login-server https://YOUR_HEADSCALE
+doas tailscale up --ssh --operator="$USER" --login-server https://YOUR_SERVER
 ```
 Then register the node on the control server as its page says. Leave out
 `--login-server` to use Tailscale's own service.
