@@ -74,3 +74,138 @@ Repair EFI as above. For early boot errors, remove `quiet` and add
 Busybox recovery with this configuration. For resume errors, check swap UUID,
 capacity and the resume device. Do not boot a snapshot without reviewing its
 fstab, read-only status and matching kernel/image files.
+
+## Keeping busy folders out of weekly snapshots
+
+For the Framework layout above, put the VM, Steam and cache in siblings of
+`@`. They will survive a rollback of `@`. Back up saves and VM data
+separately first. NOCOW on the VM also gives up data checksums and compression.
+Old snapshots keep their existing references until normal expiry.
+Install the current `backupexternal` from dotfiles first: older ones save an
+empty VM folder afterwards, without a word.
+
+Shut down the guest cleanly. Boot rescue media and mount **only** the
+Btrfs top level (`subvolid=5`) at `/mnt`. Never do this in a running desktop
+or against a hibernated system. Allow a second full copy of the VM and at
+least 20 GiB spare. Review the mount names, any nested mounts/subvolumes
+and the existing fstab before proceeding. The following is for an unsplit
+installation, using GNU tools (coreutils 9.5 or newer) and Bash as root. Install `qemu-img` on the live
+system. Keep the outer parentheses: they make a failed check stop everything.
+
+```bash
+(
+set -euo pipefail
+cd /mnt
+test "$(btrfs inspect-internal rootid .)" = 5
+test "$(findmnt -nro FSROOT -M /mnt)" = /
+test "$(findmnt -Rrn -o TARGET /mnt | wc -l)" -eq 1
+uuid=$(findmnt -nro UUID -M /mnt)
+test -n "$uuid"
+root=@/home/bren
+test "$(realpath "$root/.local/share")" = /mnt/@/home/bren/.local/share
+test "$(realpath @/etc)" = /mnt/@/etc
+test -f @/etc/fstab
+test ! -L @/etc/fstab
+for file in @/etc/fstab.split @/before-split; do
+    test ! -e "$file"
+    test ! -L "$file"
+done
+dirs=(VM .local/share/Steam .cache)
+vols=(@vm @steam @cache)
+for i in 0 1 2; do
+    src=$root/${dirs[i]}
+    dst=${vols[i]}
+    test -d "$src"
+    test ! -L "$src"
+    test "$(btrfs inspect-internal rootid "$src")" = "$(btrfs inspect-internal rootid @)"
+    nested=$(btrfs subvolume list -o "$src")
+    test -z "$nested"
+    test ! -e "$dst"
+    test ! -L "$dst"
+    awk -v dir="/home/bren/${dirs[i]}" -v vol="$dst" '
+        $1 !~ /^#/ && ($2 == dir || index($4, vol)) { exit 1 }
+    ' @/etc/fstab
+done
+disk=$root/VM/Windows/disk.qcow2
+test "$(realpath "$disk")" = "/mnt/$disk"
+qemu-img check -f qcow2 "$disk"
+cp -a @/etc/fstab @/etc/fstab.split
+sed -i '$a\' @/etc/fstab.split # ends in a line break
+for i in 0 1 2; do
+    src=$root/${dirs[i]}
+    dst=${vols[i]}
+    btrfs subvolume create "$dst"
+    if [ "$dst" = @vm ]; then
+        chattr +C "$dst"
+        cp -a --reflink=never --sparse=always "$src/." "$dst/"
+        qemu-img check -f qcow2 "$dst/Windows/disk.qcow2"
+        lsattr "$dst/Windows/disk.qcow2" | grep '^[^ ]*C'
+    else
+        cp -a --reflink=auto "$src/." "$dst/"
+    fi
+    (cd "$src" && find . -type f -print0) |
+        while IFS= read -r -d '' file; do cmp "$src/$file" "$dst/$file"; done
+    printf 'UUID=%s /home/bren/%s btrfs subvol=%s,noatime 0 0\n' \
+        "$uuid" "${dirs[i]}" "$dst" >> @/etc/fstab.split
+done
+sync
+# The copies are complete. From here on they are mounted over the originals
+# or an empty folder, so the system has all files wherever this stops.
+mv -T @/etc/fstab.split @/etc/fstab
+sync
+# Outside /home, so that the USB backup does not take them. Each original
+# trades places with an empty folder in one step.
+mkdir -m 700 @/before-split
+for i in 0 1 2; do
+    mkdir -m 000 "@/before-split/${vols[i]}"
+    mv -T --exchange "$root/${dirs[i]}" "@/before-split/${vols[i]}"
+done
+sync
+)
+```
+
+Wherever it stops, the system boots with all files. Run the undo block below
+before another try.
+
+Before boot, check all three subvolume names, paths and UUIDs in fstab.
+After boot verify each with `findmnt -M PATH -o TARGET,FSROOT,OPTIONS`.
+Check the VM, Steam, a new weekly snapshot and that a USB backup holds
+`~/VM/Windows/disk.qcow2`. Keep the originals in `/before-split` until
+confirmed. New snapshots still include them until you delete that folder.
+
+To undo from rescue media, after a success or a stop, first save any newer
+files on the three subvolumes. With only the top level mounted at `/mnt`:
+
+```bash
+(
+set -euo pipefail
+cd /mnt
+test "$(btrfs inspect-internal rootid .)" = 5
+test "$(findmnt -Rrn -o TARGET /mnt | wc -l)" -eq 1
+root=@/home/bren
+dirs=(VM .local/share/Steam .cache)
+vols=(@vm @steam @cache)
+# The originals go back under the mounts first, then the mounts go.
+for i in 0 1 2; do
+    # The empty folder in an original's place is root's and closed to all.
+    folder=$(stat -c '%u %a' "$root/${dirs[i]}")
+    if [ "$folder" = '0 0' ]; then
+        mv -T --exchange "@/before-split/${vols[i]}" "$root/${dirs[i]}"
+    fi
+done
+sync
+cp -a @/etc/fstab @/etc/fstab.split
+sed -i -E '/ btrfs subvol=@(vm|steam|cache),noatime 0 0$/d' @/etc/fstab.split
+sync
+mv -T @/etc/fstab.split @/etc/fstab
+sync
+# Only the empty folders are left in there.
+if [ -d @/before-split ]; then
+    find @/before-split -maxdepth 1 -depth -type d -empty -delete
+    test ! -e @/before-split
+fi
+)
+```
+
+It can run again if it stops. `@vm`, `@steam` and `@cache` stay for recovery;
+delete them with `btrfs subvolume delete` before another split.
