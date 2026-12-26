@@ -137,8 +137,11 @@ unshare -m sh -ec '
     --answerdiff None --answerclean None --removemake $aur
 
 say 'Building dwl, dwlb, statusd and mcp-lazy'
-as_user make -C "$stage/brendwl"
-as_user make -C "$stage/brendwlb"
+# The copies can hold earlier builds, which make would take for current ones.
+for repo in brendwl brendwlb; do
+    as_user make -C "$stage/$repo" clean
+    as_user make -C "$stage/$repo"
+done
 make -C "$stage/brendwl" install
 make -C "$stage/brendwlb" install
 install -Dm644 "$stage/brendwl/dwl.desktop" /usr/local/share/wayland-sessions/dwl.desktop
